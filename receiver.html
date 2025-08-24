@@ -2,76 +2,148 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>WebRTC Phone Audio Receiver</title>
 <style>
-  body { font-family: system-ui, sans-serif; margin: 18px; }
-  button { font-size: 1.2rem; padding: .6rem 1rem; }
-  #log { white-space: pre-wrap; font-size: .9rem; opacity:.8; margin-top:1rem; }
+  :root { color-scheme: dark; }
+  body { font-family: system-ui, sans-serif; margin: 16px; background:#000; color:#ddd; }
+  button, label { font-size: 1rem; }
+  #log { white-space: pre-wrap; font-size: .85rem; opacity:.8; margin-top:1rem; max-height:35vh; overflow:auto; }
+  #blackout { display:none; position:fixed; inset:0; background:#000; z-index:9999; }
+  #tip { position:fixed; bottom:14px; right:14px; color:#333; font-size:.8rem; }
 </style>
 
 <h1>Phone Audio Receiver</h1>
-<p>Tap Start, then leave this page open. Pair any Bluetooth/USB-C headset to your phone.</p>
-<button id="start">Start</button>
+<p>
+  <button id="start">Start</button>
+  <label style="margin-left:12px"><input type="checkbox" id="wakelock"> Keep screen awake</label>
+  <label style="margin-left:12px"><input type="checkbox" id="lowlat" checked> Low-latency</label>
+  <label style="margin-left:12px"><input type="checkbox" id="autorec" checked> Auto-reconnect</label>
+  <button id="blackbtn" style="margin-left:12px">Black screen</button>
+</p>
 <div id="log"></div>
-<audio id="player" autoplay playsinline></audio>
+<div id="blackout"><div id="tip">Double-tap to exit</div></div>
 
 <script>
-const log = (...a) => { document.getElementById('log').textContent += a.join(' ') + '\n'; };
-let pc, ws;
+const log = (...a) => { const el = document.getElementById('log'); el.textContent += a.join(' ') + '\n'; el.scrollTop = el.scrollHeight; };
+
+let pc = null, ws = null, ctx = null;
+let started = false, reconnectTimer = null, backoffMs = 1000;
+const maxBackoffMs = 10000;
+
+const startBtn = document.getElementById('start');
+const autoRec  = document.getElementById('autorec');
+const blackout = document.getElementById('blackout');
+
+async function setWakeLock(enabled) {
+  try {
+    if (enabled && 'wakeLock' in navigator) {
+      window._wl = window._wl || await navigator.wakeLock.request('screen');
+      window._wl.addEventListener('release', () => { log('Wake lock released'); window._wl = null; });
+      log('Wake lock acquired');
+    } else if (window._wl) {
+      await window._wl.release(); window._wl = null;
+    }
+  } catch(e) { log('Wake lock error:', e); }
+}
+
+function applyLowLatencyHints(pc) {
+  try {
+    for (const r of pc.getReceivers()) {
+      if ('playoutDelayHint' in r) r.playoutDelayHint = 0.035; // ~35–50 ms
+    }
+  } catch (_) {}
+}
 
 function waitForIceComplete(pc) {
   if (pc.iceGatheringState === 'complete') return Promise.resolve();
   return new Promise(resolve => {
-    const check = () => {
-      if (pc.iceGatheringState === 'complete') {
-        pc.removeEventListener('icegatheringstatechange', check);
-        resolve();
-      }
-    };
-    pc.addEventListener('icegatheringstatechange', check);
+    const f = () => { if (pc.iceGatheringState === 'complete') { pc.removeEventListener('icegatheringstatechange', f); resolve(); } };
+    pc.addEventListener('icegatheringstatechange', f);
   });
 }
 
-async function start() {
-  document.getElementById('start').disabled = true;
+function teardownPeer() {
+  if (pc) { try { pc.ontrack = null; pc.close(); } catch(_){} pc = null; }
+  if (ctx) { try { ctx.close(); } catch(_){} ctx = null; }
+}
 
-  pc = new RTCPeerConnection({ iceServers: [] }); // host-only for LAN
-  const audio = document.getElementById('player');
+function scheduleReconnect(why='') {
+  if (!started || !autoRec.checked) { startBtn.disabled = false; startBtn.textContent = 'Reconnect'; return; }
+  if (reconnectTimer) return;
+  log(`Reconnecting${why?(' ('+why+')'):''} in ${Math.floor(backoffMs/1000)}s...`);
+  startBtn.disabled = false; startBtn.textContent = 'Reconnect now';
+  reconnectTimer = setTimeout(() => { reconnectTimer = null; connectWS(); }, backoffMs);
+  backoffMs = Math.min(backoffMs * 2, maxBackoffMs);
+}
 
-  pc.ontrack = (e) => {
-    log('ontrack stream:', e.streams[0].id);
-    audio.srcObject = e.streams[0];
-  };
+function resetBackoff() { backoffMs = 1000; if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; } }
 
-  // We are doing non-trickle from the browser → do NOT send candidates
-  pc.onicecandidate = (e) => {
-    if (e.candidate) log('have local ICE candidate');
-  };
-
+function connectWS() {
+  teardownPeer();
+  try { if (ws) ws.close(); } catch(_) {}
   ws = new WebSocket(`ws://${location.host}/ws`);
-  ws.onopen = () => log('WS: connected');
+
+  ws.onopen = () => {
+    log('WS: connected');
+    resetBackoff();
+    startBtn.disabled = true; startBtn.textContent = 'Connected';
+  };
+
+  ws.onclose = () => {
+    log('WS: closed');
+    scheduleReconnect('ws closed');
+  };
 
   ws.onmessage = async (ev) => {
     const msg = JSON.parse(ev.data);
-
     if (msg.type === 'offer') {
       log('Got offer');
-      await pc.setRemoteDescription({ type: 'offer', sdp: msg.sdp });
+      pc = new RTCPeerConnection({ iceServers: [] }); // host-only, LAN
 
+      pc.ontrack = async (e) => {
+        log('ontrack stream:', e.streams[0].id);
+        // WebAudio is snappier than <audio> on Android
+        ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
+        const src = ctx.createMediaStreamSource(e.streams[0]);
+        src.connect(ctx.destination);
+        await ctx.resume();
+        applyLowLatencyHints(pc);
+      };
+
+      pc.oniceconnectionstatechange = () => {
+        const s = pc.iceConnectionState;
+        if (s === 'failed') { log('ICE failed → forcing reconnect'); try { ws.close(); } catch(_){} }
+        if (s === 'disconnected') { setTimeout(() => { if (pc && pc.iceConnectionState === 'disconnected') { log('ICE still disconnected → reconnect'); try { ws.close(); } catch(_){} }}, 2000); }
+      };
+
+      await pc.setRemoteDescription({ type: 'offer', sdp: msg.sdp });
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
-
-      // Wait for ICE gathering to finish so candidates are baked into SDP
-      await waitForIceComplete(pc);
-
-      // Now send a single SDP answer with all candidates
+      await waitForIceComplete(pc); // non-trickle
       ws.send(JSON.stringify({ type: 'answer', sdp: pc.localDescription.sdp }));
-      log('Sent consolidated answer (non-trickle)');
+      log('Sent consolidated answer');
     }
-
-    // Ignore any 'ice' messages from sender; we don't need them for this flow
   };
-
-  ws.onclose = () => log('WS: closed');
 }
 
+async function start() {
+  started = true;
+  startBtn.disabled = true; startBtn.textContent = 'Connecting…';
+  if (document.getElementById('wakelock').checked) setWakeLock(true);
+  connectWS();
+}
+
+// UX helpers
 document.getElementById('start').onclick = start;
+document.getElementById('blackbtn').onclick = () => { blackout.style.display='block'; document.documentElement.requestFullscreen?.().catch(()=>{}); };
+let lastTap = 0;
+blackout.addEventListener('click', () => { const now = performance.now(); if (now - lastTap < 400) { blackout.style.display='none'; document.exitFullscreen?.(); } lastTap = now; });
+
+// Resume audio after unlock / visibility change
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && ctx && ctx.state !== 'running') { ctx.resume().catch(()=>{}); }
+});
+
+// Any tap can be used to resume AudioContext if the browser suspended it
+document.addEventListener('pointerdown', () => {
+  if (ctx && ctx.state !== 'running') { ctx.resume().catch(()=>{}); }
+});
 </script>
