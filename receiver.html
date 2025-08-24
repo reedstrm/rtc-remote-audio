@@ -1,0 +1,77 @@
+<!doctype html>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WebRTC Phone Audio Receiver</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 18px; }
+  button { font-size: 1.2rem; padding: .6rem 1rem; }
+  #log { white-space: pre-wrap; font-size: .9rem; opacity:.8; margin-top:1rem; }
+</style>
+
+<h1>Phone Audio Receiver</h1>
+<p>Tap Start, then leave this page open. Pair any Bluetooth/USB-C headset to your phone.</p>
+<button id="start">Start</button>
+<div id="log"></div>
+<audio id="player" autoplay playsinline></audio>
+
+<script>
+const log = (...a) => { document.getElementById('log').textContent += a.join(' ') + '\n'; };
+let pc, ws;
+
+function waitForIceComplete(pc) {
+  if (pc.iceGatheringState === 'complete') return Promise.resolve();
+  return new Promise(resolve => {
+    const check = () => {
+      if (pc.iceGatheringState === 'complete') {
+        pc.removeEventListener('icegatheringstatechange', check);
+        resolve();
+      }
+    };
+    pc.addEventListener('icegatheringstatechange', check);
+  });
+}
+
+async function start() {
+  document.getElementById('start').disabled = true;
+
+  pc = new RTCPeerConnection({ iceServers: [] }); // host-only for LAN
+  const audio = document.getElementById('player');
+
+  pc.ontrack = (e) => {
+    log('ontrack stream:', e.streams[0].id);
+    audio.srcObject = e.streams[0];
+  };
+
+  // We are doing non-trickle from the browser → do NOT send candidates
+  pc.onicecandidate = (e) => {
+    if (e.candidate) log('have local ICE candidate');
+  };
+
+  ws = new WebSocket(`ws://${location.host}/ws`);
+  ws.onopen = () => log('WS: connected');
+
+  ws.onmessage = async (ev) => {
+    const msg = JSON.parse(ev.data);
+
+    if (msg.type === 'offer') {
+      log('Got offer');
+      await pc.setRemoteDescription({ type: 'offer', sdp: msg.sdp });
+
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+
+      // Wait for ICE gathering to finish so candidates are baked into SDP
+      await waitForIceComplete(pc);
+
+      // Now send a single SDP answer with all candidates
+      ws.send(JSON.stringify({ type: 'answer', sdp: pc.localDescription.sdp }));
+      log('Sent consolidated answer (non-trickle)');
+    }
+
+    // Ignore any 'ice' messages from sender; we don't need them for this flow
+  };
+
+  ws.onclose = () => log('WS: closed');
+}
+
+document.getElementById('start').onclick = start;
+</script>
