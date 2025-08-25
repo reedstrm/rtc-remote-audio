@@ -1,149 +1,261 @@
 <!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>WebRTC Phone Audio Receiver</title>
+<title>RTC Remote Audio</title>
 <style>
-  :root { color-scheme: dark; }
-  body { font-family: system-ui, sans-serif; margin: 16px; background:#000; color:#ddd; }
-  button, label { font-size: 1rem; }
-  #log { white-space: pre-wrap; font-size: .85rem; opacity:.8; margin-top:1rem; max-height:35vh; overflow:auto; }
+  :root {
+    --bg: #0b0d12;
+    --card: #121622;
+    --muted: #9aa3b2;
+    --text: #e6e9ef;
+    --accent: #7bdcff;
+    --accent2: #66ffa6;
+    --danger: #ff6b6b;
+    --ok: #66ffa6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100svh; display: grid; place-items: center;
+    background: radial-gradient(1200px 800px at 20% 10%, #0f1320 0, var(--bg) 60%);
+    color: var(--text); font-family: system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, 'Helvetica Neue', Arial, sans-serif;
+  }
+  .wrap { width: min(920px, 92vw); padding: 20px; }
+  header { display:flex; align-items:center; justify-content:space-between; gap:16px; margin-bottom:14px; }
+  .brand { display:flex; align-items:center; gap:10px; }
+  .logo {
+    width: 36px; height: 36px; border-radius: 12px;
+    background: linear-gradient(135deg, var(--accent), var(--accent2));
+    display:grid; place-items:center; color:#061016; font-weight:900;
+    box-shadow: 0 6px 24px rgba(0,0,0,.35), inset 0 0 18px rgba(255,255,255,.15);
+  }
+  .title { font-weight:700; letter-spacing:.2px }
+  .card {
+    background: linear-gradient(180deg, rgba(255,255,255,.04), rgba(255,255,255,.02));
+    border: 1px solid rgba(255,255,255,.08);
+    border-radius: 16px; padding: 18px; box-shadow: 0 12px 28px rgba(0,0,0,.35);
+  }
+
+  /* --- VIZ --- */
+  .viz {
+    position: relative; padding: 20px; border-radius: 14px;
+    background: linear-gradient(180deg, rgba(255,255,255,.03), rgba(255,255,255,.015));
+    border: 1px solid rgba(255,255,255,.07);
+  }
+  .viz .statusbar { display:flex; align-items:center; gap:10px; margin-bottom:10px; }
+  .badge {
+    font-size:.85rem; padding:6px 10px; border-radius:999px;
+    background:#1b2131; color:var(--muted); border:1px solid rgba(255,255,255,.06);
+  }
+  .badge.ok { color:#052; background: rgba(102,255,166,.15); border-color: rgba(102,255,166,.35) }
+  .badge.warn { color:#520; background: rgba(255,171,64,.16); border-color: rgba(255,171,64,.35) }
+  .badge.err { color:#520; background: rgba(255,107,107,.16); border-color: rgba(255,107,107,.35) }
+
+  .hero {
+    display:grid; grid-template-columns: 1fr; place-items:center;
+    padding: 6px 0 10px;
+  }
+  svg { width: min(700px, 88vw); height: auto; display:block; }
+
+  .device { filter: grayscale(.8) opacity(.7); transition: filter .35s ease, opacity .35s ease; }
+  .viz.connected .device { filter:none; opacity:1; }
+  .link {
+    stroke: #7b8aa1; stroke-width: 3.2; fill: none;
+    stroke-dasharray: 8 12; stroke-linecap: round;
+    animation: dash 1.2s linear infinite; animation-play-state: paused;
+    filter: drop-shadow(0 0 6px rgba(0,0,0,.4));
+  }
+  .viz.connected .link {
+    stroke: url(#grad); animation-play-state: running;
+  }
+  @keyframes dash { to { stroke-dashoffset: -200; } }
+  .glow { filter: drop-shadow(0 0 16px rgba(123,220,255,.35)); transition: opacity .35s ease; opacity:0; }
+  .viz.connected .glow { opacity:1; }
+
+  /* --- CONTROLS --- */
+  .controls {
+    margin-top: 14px; display:flex; flex-wrap:wrap; gap:10px; align-items:center;
+  }
+  button, .toggle {
+    background:#1b2131; color:var(--text); border:1px solid rgba(255,255,255,.08);
+    border-radius: 10px; padding: 10px 12px; font-weight:600;
+  }
+  button:hover { filter: brightness(1.05); }
+  button:disabled { opacity:.6; cursor:not-allowed; }
+  .grow { flex:1 1 auto }
+  .toggles { display:flex; flex-wrap: wrap; gap:10px; }
+  .toggle { display:flex; gap:8px; align-items:center; }
+  .toggle input { accent-color: var(--accent); width: 18px; height: 18px; }
+
+  /* --- LOG / BLACKOUT --- */
+  details { margin-top: 14px; }
+  details summary { cursor:pointer; color:var(--muted); }
+  #log { white-space: pre-wrap; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size:.9rem; color:#9aa3b2; max-height: 28vh; overflow:auto; margin-top:10px; }
   #blackout { display:none; position:fixed; inset:0; background:#000; z-index:9999; }
   #tip { position:fixed; bottom:14px; right:14px; color:#333; font-size:.8rem; }
 </style>
 
-<h1>Phone Audio Receiver</h1>
-<p>
-  <button id="start">Start</button>
-  <label style="margin-left:12px"><input type="checkbox" id="wakelock"> Keep screen awake</label>
-  <label style="margin-left:12px"><input type="checkbox" id="lowlat" checked> Low-latency</label>
-  <label style="margin-left:12px"><input type="checkbox" id="autorec" checked> Auto-reconnect</label>
-  <button id="blackbtn" style="margin-left:12px">Black screen</button>
-</p>
-<div id="log"></div>
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <div class="logo">RA</div>
+      <div class="title">rtc-remote-audio</div>
+    </div>
+    <div class="badge" id="statusBadge">Disconnected</div>
+  </header>
+
+  <section class="card viz" id="viz">
+    <div class="statusbar">
+      <div class="badge" id="netBadge">No link</div>
+      <div class="badge" id="iceBadge">ICE: —</div>
+    </div>
+
+    <div class="hero">
+      <svg viewBox="0 0 900 300" aria-hidden="true">
+        <defs>
+          <linearGradient id="grad" x1="0" x2="1" y1="0" y2="0">
+            <stop offset="0%" stop-color="#7bdcff"/>
+            <stop offset="100%" stop-color="#66ffa6"/>
+          </linearGradient>
+        </defs>
+
+        <!-- Computer -->
+        <g class="device" transform="translate(80,50)">
+          <rect x="0" y="0" rx="14" ry="14" width="220" height="140" fill="#1e2536" stroke="#2a3248"/>
+          <rect x="10" y="10" rx="10" ry="10" width="200" height="120" fill="#0f1422" stroke="#2a3248"/>
+          <rect x="90" y="150" width="40" height="8" rx="3" fill="#2a3248"/>
+          <rect x="50" y="160" width="120" height="10" rx="4" fill="#1e2536" stroke="#2a3248"/>
+          <circle cx="200" cy="20" r="3" fill="#2a3248"/>
+        </g>
+
+        <!-- Phone -->
+        <g class="device" transform="translate(620,60)">
+          <rect x="0" y="0" rx="24" ry="24" width="170" height="260" fill="#151a29" stroke="#2a3248"/>
+          <rect x="12" y="30" rx="18" ry="18" width="146" height="218" fill="#0f1422" stroke="#2a3248"/>
+          <rect x="60" y="10" rx="6" ry="6" width="50" height="8" fill="#2a3248"/>
+          <circle cx="85" cy="247" r="6" fill="#2a3248"/>
+        </g>
+
+        <!-- Link -->
+        <path id="wave" class="link" d="M 300 120 C 420 40, 520 220, 620 190" />
+        <use href="#wave" class="glow" />
+
+      </svg>
+    </div>
+
+    <div class="controls">
+      <button id="start" class="grow">Start</button>
+      <div class="toggles">
+        <label class="toggle"><input type="checkbox" id="wakelock"> Keep screen awake</label>
+        <label class="toggle"><input type="checkbox" id="lowlat" checked> Low-latency</label>
+        <label class="toggle"><input type="checkbox" id="autorec" checked> Auto-reconnect</label>
+        <button id="blackbtn" class="toggle">Black screen</button>
+      </div>
+    </div>
+
+    <details>
+      <summary>Debug</summary>
+      <div id="log"></div>
+    </details>
+  </section>
+</div>
+
 <div id="blackout"><div id="tip">Double-tap to exit</div></div>
 
 <script>
-const log = (...a) => { const el = document.getElementById('log'); el.textContent += a.join(' ') + '\n'; el.scrollTop = el.scrollHeight; };
+/* ---------- UI helpers ---------- */
+const $ = (sel) => document.querySelector(sel);
+const log = (...a) => { const el = $('#log'); el.textContent += a.join(' ') + '\n'; el.scrollTop = el.scrollHeight; };
 
+const statusBadge = $('#statusBadge');
+const netBadge = $('#netBadge');
+const iceBadge = $('#iceBadge');
+const viz = $('#viz');
+const startBtn = $('#start');
+const autoRec = $('#autorec');
+const blackout = $('#blackout');
+
+function setStatus(text, kind='') {
+  statusBadge.textContent = text;
+  statusBadge.className = 'badge ' + (kind || '');
+}
+function setNet(text, kind='') {
+  netBadge.textContent = text; netBadge.className = 'badge ' + (kind || '');
+}
+function setIce(text) {
+  iceBadge.textContent = text;
+}
+
+/* ---------- Connection logic (non-trickle answer) ---------- */
 let pc = null, ws = null, ctx = null;
-let started = false, reconnectTimer = null, backoffMs = 1000;
-const maxBackoffMs = 10000;
-
-const startBtn = document.getElementById('start');
-const autoRec  = document.getElementById('autorec');
-const blackout = document.getElementById('blackout');
-
-async function setWakeLock(enabled) {
-  try {
-    if (enabled && 'wakeLock' in navigator) {
-      window._wl = window._wl || await navigator.wakeLock.request('screen');
-      window._wl.addEventListener('release', () => { log('Wake lock released'); window._wl = null; });
-      log('Wake lock acquired');
-    } else if (window._wl) {
-      await window._wl.release(); window._wl = null;
-    }
-  } catch(e) { log('Wake lock error:', e); }
-}
-
-function applyLowLatencyHints(pc) {
-  try {
-    for (const r of pc.getReceivers()) {
-      if ('playoutDelayHint' in r) r.playoutDelayHint = 0.035; // ~35–50 ms
-    }
-  } catch (_) {}
-}
+let started = false, reconnectTimer = null, backoffMs = 1000; const maxBackoff = 10000;
 
 function waitForIceComplete(pc) {
   if (pc.iceGatheringState === 'complete') return Promise.resolve();
-  return new Promise(resolve => {
-    const f = () => { if (pc.iceGatheringState === 'complete') { pc.removeEventListener('icegatheringstatechange', f); resolve(); } };
+  return new Promise(res => {
+    const f = () => { if (pc.iceGatheringState === 'complete') { pc.removeEventListener('icegatheringstatechange', f); res(); } };
     pc.addEventListener('icegatheringstatechange', f);
   });
 }
-
-function teardownPeer() {
-  if (pc) { try { pc.ontrack = null; pc.close(); } catch(_){} pc = null; }
-  if (ctx) { try { ctx.close(); } catch(_){} ctx = null; }
-}
-
+function resetBackoff(){ backoffMs = 1000; if (reconnectTimer){ clearTimeout(reconnectTimer); reconnectTimer=null; } }
 function scheduleReconnect(why='') {
-  if (!started || !autoRec.checked) { startBtn.disabled = false; startBtn.textContent = 'Reconnect'; return; }
+  if (!started || !autoRec.checked) { startBtn.disabled=false; startBtn.textContent='Reconnect'; setStatus('Disconnected'); setNet('No link'); viz.classList.remove('connected'); return; }
   if (reconnectTimer) return;
-  log(`Reconnecting${why?(' ('+why+')'):''} in ${Math.floor(backoffMs/1000)}s...`);
-  startBtn.disabled = false; startBtn.textContent = 'Reconnect now';
-  reconnectTimer = setTimeout(() => { reconnectTimer = null; connectWS(); }, backoffMs);
-  backoffMs = Math.min(backoffMs * 2, maxBackoffMs);
+  log(`Reconnecting${why?(' ('+why+')'):''} in ${Math.floor(backoffMs/1000)}s…`);
+  startBtn.disabled = false; startBtn.textContent='Reconnect now'; setStatus('Reconnecting…','warn'); setNet('Reconnecting…','warn'); viz.classList.remove('connected');
+  reconnectTimer = setTimeout(()=>{ reconnectTimer=null; connectWS(); }, backoffMs);
+  backoffMs = Math.min(backoffMs*2, maxBackoff);
 }
-
-function resetBackoff() { backoffMs = 1000; if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; } }
-
+function teardownPeer() {
+  if (pc){ try{ pc.ontrack=null; pc.oniceconnectionstatechange=null; pc.close(); }catch(_){} pc=null; }
+  if (ctx){ try{ ctx.close(); }catch(_){} ctx=null; }
+}
 function connectWS() {
   teardownPeer();
-  try { if (ws) ws.close(); } catch(_) {}
+  try{ if (ws) ws.close(); }catch(_){}
   ws = new WebSocket(`ws://${location.host}/ws`);
-
-  ws.onopen = () => {
-    log('WS: connected');
-    resetBackoff();
-    startBtn.disabled = true; startBtn.textContent = 'Connected';
-  };
-
-  ws.onclose = () => {
-    log('WS: closed');
-    scheduleReconnect('ws closed');
-  };
-
+  ws.onopen = () => { log('WS: connected'); setNet('Signaling OK','ok'); setStatus('Negotiating…','warn'); startBtn.disabled = true; startBtn.textContent='Connected'; resetBackoff(); };
+  ws.onclose = () => { log('WS: closed'); setNet('No link'); scheduleReconnect('ws closed'); };
   ws.onmessage = async (ev) => {
     const msg = JSON.parse(ev.data);
     if (msg.type === 'offer') {
       log('Got offer');
-      pc = new RTCPeerConnection({ iceServers: [] }); // host-only, LAN
-
-      pc.ontrack = async (e) => {
-        log('ontrack stream:', e.streams[0].id);
-        // WebAudio is snappier than <audio> on Android
-        ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
-        const src = ctx.createMediaStreamSource(e.streams[0]);
-        src.connect(ctx.destination);
-        await ctx.resume();
-        applyLowLatencyHints(pc);
-      };
-
+      pc = new RTCPeerConnection({ iceServers: [] });
+      setIce('ICE: new');
       pc.oniceconnectionstatechange = () => {
         const s = pc.iceConnectionState;
-        if (s === 'failed') { log('ICE failed → forcing reconnect'); try { ws.close(); } catch(_){} }
-        if (s === 'disconnected') { setTimeout(() => { if (pc && pc.iceConnectionState === 'disconnected') { log('ICE still disconnected → reconnect'); try { ws.close(); } catch(_){} }}, 2000); }
+        setIce(`ICE: ${s}`);
+        if (s === 'connected') { viz.classList.add('connected'); setStatus('Connected','ok'); }
+        if (s === 'disconnected'){ setStatus('Link unstable','warn'); setTimeout(()=>{ if (pc && pc.iceConnectionState==='disconnected'){ ws.close(); }}, 2000); }
+        if (s === 'failed'){ ws.close(); }
       };
-
-      await pc.setRemoteDescription({ type: 'offer', sdp: msg.sdp });
+      pc.ontrack = async (e) => {
+        log('ontrack ok:', e.streams[0].id);
+        ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
+        const src = ctx.createMediaStreamSource(e.streams[0]); src.connect(ctx.destination); await ctx.resume();
+        if ($('#lowlat').checked){
+          try { for (const r of pc.getReceivers()) if ('playoutDelayHint' in r) r.playoutDelayHint = 0.035; } catch (_){}
+        }
+      };
+      await pc.setRemoteDescription({ type:'offer', sdp: msg.sdp });
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
       await waitForIceComplete(pc); // non-trickle
-      ws.send(JSON.stringify({ type: 'answer', sdp: pc.localDescription.sdp }));
+      ws.send(JSON.stringify({ type:'answer', sdp: pc.localDescription.sdp }));
       log('Sent consolidated answer');
     }
   };
 }
 
 async function start() {
-  started = true;
-  startBtn.disabled = true; startBtn.textContent = 'Connecting…';
-  if (document.getElementById('wakelock').checked) setWakeLock(true);
+  started = true; startBtn.disabled = true; startBtn.textContent='Connecting…';
+  if ($('#wakelock').checked) { try { await navigator.wakeLock?.request?.('screen'); } catch(e){} }
   connectWS();
 }
 
-// UX helpers
-document.getElementById('start').onclick = start;
-document.getElementById('blackbtn').onclick = () => { blackout.style.display='block'; document.documentElement.requestFullscreen?.().catch(()=>{}); };
+/* ---------- UX helpers ---------- */
+$('#start').addEventListener('click', start);
+$('#blackbtn').addEventListener('click', () => { $('#blackout').style.display='block'; document.documentElement.requestFullscreen?.().catch(()=>{}); });
 let lastTap = 0;
-blackout.addEventListener('click', () => { const now = performance.now(); if (now - lastTap < 400) { blackout.style.display='none'; document.exitFullscreen?.(); } lastTap = now; });
-
-// Resume audio after unlock / visibility change
-document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && ctx && ctx.state !== 'running') { ctx.resume().catch(()=>{}); }
-});
-
-// Any tap can be used to resume AudioContext if the browser suspended it
-document.addEventListener('pointerdown', () => {
-  if (ctx && ctx.state !== 'running') { ctx.resume().catch(()=>{}); }
-});
+$('#blackout').addEventListener('click', () => { const now = performance.now(); if (now-lastTap<400){ $('#blackout').style.display='none'; document.exitFullscreen?.(); } lastTap = now; });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && ctx && ctx.state!=='running') ctx.resume().catch(()=>{}); });
+document.addEventListener('pointerdown', () => { if (ctx && ctx.state!=='running') ctx.resume().catch(()=>{}); });
 </script>
