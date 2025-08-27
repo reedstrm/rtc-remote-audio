@@ -1,6 +1,10 @@
 <!doctype html>
+<meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>RTC Remote Audio</title>
+<meta name="theme-color" content="#0b0d12">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="manifest" href="/site.webmanifest">
 <style>
   :root {
     --bg: #0b0d12;
@@ -9,7 +13,6 @@
     --text: #e6e9ef;
     --accent: #7bdcff;
     --accent2: #66ffa6;
-    --danger: #ff6b6b;
     --ok: #66ffa6;
   }
   * { box-sizing: border-box; }
@@ -49,31 +52,25 @@
   .badge.warn { color:#520; background: rgba(255,171,64,.16); border-color: rgba(255,171,64,.35) }
   .badge.err { color:#520; background: rgba(255,107,107,.16); border-color: rgba(255,107,107,.35) }
 
-  .hero {
-    display:grid; grid-template-columns: 1fr; place-items:center;
-    padding: 6px 0 10px;
-  }
-  svg { width: min(700px, 88vw); height: auto; display:block; }
+  .hero { display:flex; justify-content:center; padding: 6px 0 10px; }
+  svg { width: min(700px, 88vw); height: auto; display:block; margin-inline:auto; }
 
-  .device { filter: grayscale(.8) opacity(.7); transition: filter .35s ease, opacity .35s ease; }
+  .device { filter: grayscale(.5) opacity(.85) brightness(.9); transition: filter .35s ease, opacity .35s ease, transform .35s ease; }
+  .screen { transition: fill .35s ease, filter .35s ease; }
   .viz.connected .device { filter:none; opacity:1; }
+  .viz.connected .screen { filter: drop-shadow(0 0 12px rgba(123,220,255,.25)); }
+
   .link {
-    stroke: #7b8aa1; stroke-width: 3.2; fill: none;
+    stroke: #8a94a8; stroke-width: 3.2; fill: none;
     stroke-dasharray: 8 12; stroke-linecap: round;
     animation: dash 1.2s linear infinite; animation-play-state: paused;
     filter: drop-shadow(0 0 6px rgba(0,0,0,.4));
   }
-  .viz.connected .link {
-    stroke: url(#grad); animation-play-state: running;
-  }
+  .viz.connected .link { stroke: url(#grad); animation-play-state: running; }
   @keyframes dash { to { stroke-dashoffset: -200; } }
-  .glow { filter: drop-shadow(0 0 16px rgba(123,220,255,.35)); transition: opacity .35s ease; opacity:0; }
-  .viz.connected .glow { opacity:1; }
 
   /* --- CONTROLS --- */
-  .controls {
-    margin-top: 14px; display:flex; flex-wrap:wrap; gap:10px; align-items:center;
-  }
+  .controls { margin-top: 14px; display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
   button, .toggle {
     background:#1b2131; color:var(--text); border:1px solid rgba(255,255,255,.08);
     border-radius: 10px; padding: 10px 12px; font-weight:600;
@@ -84,12 +81,23 @@
   .toggles { display:flex; flex-wrap: wrap; gap:10px; }
   .toggle { display:flex; gap:8px; align-items:center; }
   .toggle input { accent-color: var(--accent); width: 18px; height: 18px; }
-
-  /* --- LOG / BLACKOUT --- */
   details { margin-top: 14px; }
   details summary { cursor:pointer; color:var(--muted); }
   #log { white-space: pre-wrap; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size:.9rem; color:#9aa3b2; max-height: 28vh; overflow:auto; margin-top:10px; }
-  #blackout { display:none; position:fixed; inset:0; background:#000; z-index:9999; }
+
+  /* --- BLANK SCREEN BUTTON (footer) --- */
+  .blankbar {
+    position: fixed; left: 50%; transform: translateX(-50%);
+    bottom: 14px; width: min(920px, 92vw); z-index: 1000;
+  }
+  .blankbtn {
+    width: 100%; padding: 14px 16px; font-size: 1.05rem;
+    border-radius: 14px; background: linear-gradient(135deg, #1b2131, #1a2233);
+    border: 1px solid rgba(255,255,255,.10);
+  }
+
+  /* overlay */
+  #blank { display:none; position:fixed; inset:0; background:#000; z-index:9999; }
   #tip { position:fixed; bottom:14px; right:14px; color:#333; font-size:.8rem; }
 </style>
 
@@ -118,26 +126,24 @@
         </defs>
 
         <!-- Computer -->
-        <g class="device" transform="translate(80,50)">
-          <rect x="0" y="0" rx="14" ry="14" width="220" height="140" fill="#1e2536" stroke="#2a3248"/>
-          <rect x="10" y="10" rx="10" ry="10" width="200" height="120" fill="#0f1422" stroke="#2a3248"/>
+        <g class="device" transform="translate(90,50)">
+          <rect x="0" y="0" rx="14" ry="14" width="220" height="140" fill="#242c3f" stroke="#2f3951"/>
+          <rect class="screen" x="10" y="10" rx="10" ry="10" width="200" height="120" fill="#162032" stroke="#2a3248"/>
           <rect x="90" y="150" width="40" height="8" rx="3" fill="#2a3248"/>
-          <rect x="50" y="160" width="120" height="10" rx="4" fill="#1e2536" stroke="#2a3248"/>
+          <rect x="50" y="160" width="120" height="10" rx="4" fill="#242c3f" stroke="#2a3248"/>
           <circle cx="200" cy="20" r="3" fill="#2a3248"/>
         </g>
 
         <!-- Phone -->
-        <g class="device" transform="translate(620,60)">
-          <rect x="0" y="0" rx="24" ry="24" width="170" height="260" fill="#151a29" stroke="#2a3248"/>
-          <rect x="12" y="30" rx="18" ry="18" width="146" height="218" fill="#0f1422" stroke="#2a3248"/>
-          <rect x="60" y="10" rx="6" ry="6" width="50" height="8" fill="#2a3248"/>
-          <circle cx="85" cy="247" r="6" fill="#2a3248"/>
+        <g class="device" transform="translate(610,40)">
+          <rect x="0" y="0" rx="24" ry="24" width="180" height="260" fill="#1d2436" stroke="#2a3248"/>
+          <rect class="screen" x="12" y="30" rx="18" ry="18" width="156" height="218" fill="#131b2c" stroke="#2a3248"/>
+          <rect x="66" y="10" rx="6" ry="6" width="50" height="8" fill="#2a3248"/>
+          <circle cx="90" cy="247" r="6" fill="#2a3248"/>
         </g>
 
         <!-- Link -->
-        <path id="wave" class="link" d="M 300 120 C 420 40, 520 220, 620 190" />
-        <use href="#wave" class="glow" />
-
+        <path id="wave" class="link" d="M 320 120 C 440 40, 520 220, 600 190" />
       </svg>
     </div>
 
@@ -147,7 +153,6 @@
         <label class="toggle"><input type="checkbox" id="wakelock"> Keep screen awake</label>
         <label class="toggle"><input type="checkbox" id="lowlat" checked> Low-latency</label>
         <label class="toggle"><input type="checkbox" id="autorec" checked> Auto-reconnect</label>
-        <button id="blackbtn" class="toggle">Black screen</button>
       </div>
     </div>
 
@@ -158,9 +163,20 @@
   </section>
 </div>
 
-<div id="blackout"><div id="tip">Double-tap to exit</div></div>
+<!-- Full-width Blank Screen control -->
+<div class="blankbar">
+  <button id="blankbtn" class="blankbtn">Blank screen</button>
+</div>
+
+<!-- Overlay -->
+<div id="blank"><div id="tip">Double-tap to exit</div></div>
 
 <script>
+/* ---------- service worker (for installability) ---------- */
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch(()=>{});
+}
+
 /* ---------- UI helpers ---------- */
 const $ = (sel) => document.querySelector(sel);
 const log = (...a) => { const el = $('#log'); el.textContent += a.join(' ') + '\n'; el.scrollTop = el.scrollHeight; };
@@ -171,20 +187,16 @@ const iceBadge = $('#iceBadge');
 const viz = $('#viz');
 const startBtn = $('#start');
 const autoRec = $('#autorec');
-const blackout = $('#blackout');
+const blank = $('#blank');
 
 function setStatus(text, kind='') {
   statusBadge.textContent = text;
   statusBadge.className = 'badge ' + (kind || '');
 }
-function setNet(text, kind='') {
-  netBadge.textContent = text; netBadge.className = 'badge ' + (kind || '');
-}
-function setIce(text) {
-  iceBadge.textContent = text;
-}
+function setNet(text, kind='') { netBadge.textContent = text; netBadge.className = 'badge ' + (kind || ''); }
+function setIce(text) { iceBadge.textContent = text; }
 
-/* ---------- Connection logic (non-trickle answer) ---------- */
+/* ---------- Connection logic (non-trickle answer + auto-reconnect) ---------- */
 let pc = null, ws = null, ctx = null;
 let started = false, reconnectTimer = null, backoffMs = 1000; const maxBackoff = 10000;
 
@@ -231,6 +243,7 @@ function connectWS() {
         log('ontrack ok:', e.streams[0].id);
         ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
         const src = ctx.createMediaStreamSource(e.streams[0]); src.connect(ctx.destination); await ctx.resume();
+        // low-latency hint
         if ($('#lowlat').checked){
           try { for (const r of pc.getReceivers()) if ('playoutDelayHint' in r) r.playoutDelayHint = 0.035; } catch (_){}
         }
@@ -253,9 +266,9 @@ async function start() {
 
 /* ---------- UX helpers ---------- */
 $('#start').addEventListener('click', start);
-$('#blackbtn').addEventListener('click', () => { $('#blackout').style.display='block'; document.documentElement.requestFullscreen?.().catch(()=>{}); });
+$('#blankbtn').addEventListener('click', () => { blank.style.display='block'; document.documentElement.requestFullscreen?.().catch(()=>{}); });
 let lastTap = 0;
-$('#blackout').addEventListener('click', () => { const now = performance.now(); if (now-lastTap<400){ $('#blackout').style.display='none'; document.exitFullscreen?.(); } lastTap = now; });
+blank.addEventListener('click', () => { const now = performance.now(); if (now-lastTap<400){ blank.style.display='none'; document.exitFullscreen?.(); } lastTap = now; });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && ctx && ctx.state!=='running') ctx.resume().catch(()=>{}); });
 document.addEventListener('pointerdown', () => { if (ctx && ctx.state!=='running') ctx.resume().catch(()=>{}); });
 </script>
